@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <fstream>
+#include <sstream>
 
 using namespace std;
 
@@ -43,6 +45,8 @@ const int diffStartSP[3] = {5, 3, 2};
 const int diffColor[3] = {C_GREEN, C_YELLOW, C_RED};
 const int rainbow[6] = {C_RED, C_YELLOW, C_GREEN, C_CYAN, C_BLUE, C_PURPLE};
 vector<string> logLines;
+
+const char* SCORE_FILE = "skor.txt";
 
 int rnd(int a, int b) { return a + rand() % (b - a + 1); }
 
@@ -679,7 +683,69 @@ bool battle() {
     }
 }
 
+int calcScore(bool win) {
+    const double mul[3] = {0.5, 1.0, 1.5};
+    double s;
+    if (win) {
+        int totalHp = 0, alive = 0;
+        for (auto& u : party)
+            if (u.alive()) { totalHp += u.hp; alive++; }
+        s = 5000 + max(0, 30 - roundNo) * 100 + alive * 500 + totalHp * 3;
+    } else {
+        s = (enemy.maxHp - enemy.hp) / 2;
+    }
+    return (int)(s * mul[difficulty]);
+}
+
+void saveScore(bool win, int score) {
+    ofstream f(SCORE_FILE, ios::app);
+    if (!f) return;
+    time_t t = time(0);
+    char buf[32];
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", localtime(&t));
+    f << buf << " | " << eLabel << " | " << diffName[difficulty] << " | "
+      << (win ? "MENANG" : "KALAH") << " | Ronde " << roundNo
+      << " | Skor " << score << "\n";
+}
+
+void scoreScreen() {
+    vector<pair<int, string>> rows;
+    ifstream f(SCORE_FILE);
+    string line;
+    while (getline(f, line)) {
+        size_t p = line.rfind("Skor ");
+        if (p == string::npos) continue;
+        rows.push_back({atoi(line.c_str() + p + 5), line});
+    }
+    sort(rows.begin(), rows.end(),
+         [](const pair<int, string>& a, const pair<int, string>& b) { return a.first > b.first; });
+
+    erase();
+    attron(COLOR_PAIR(C_YELLOW) | A_BOLD);
+    mvprintw(1, 2, "=== PAPAN SKOR (10 TERBAIK) ===");
+    attroff(COLOR_PAIR(C_YELLOW) | A_BOLD);
+
+    if (rows.empty()) {
+        attron(COLOR_PAIR(C_WHITE));
+        mvprintw(3, 2, "Belum ada skor tersimpan.");
+        attroff(COLOR_PAIR(C_WHITE));
+    }
+    for (size_t i = 0; i < rows.size() && i < 10; i++) {
+        attron(COLOR_PAIR(i == 0 ? C_YELLOW : C_WHITE) | (i == 0 ? A_BOLD : 0));
+        mvprintw(3 + i, 2, "%2d. %s", (int)i + 1, rows[i].second.c_str());
+        attroff(COLOR_PAIR(C_YELLOW) | COLOR_PAIR(C_WHITE) | A_BOLD);
+    }
+    attron(COLOR_PAIR(C_CYAN) | A_BOLD);
+    mvprintw(15, 2, "Tekan tombol apa saja untuk kembali.");
+    attroff(COLOR_PAIR(C_CYAN) | A_BOLD);
+    refresh();
+    getch();
+}
+
 void resultScreen(bool win) {
+    int score = calcScore(win);
+    saveScore(win, score);
+
     timeout(90);
     int key = ERR;
     while (key == ERR) {
@@ -693,6 +759,9 @@ void resultScreen(bool win) {
             attron(COLOR_PAIR(C_WHITE) | A_BOLD);
             mvprintw(12, 20, "%s dikalahkan dalam %d ronde (%s).", eLabel.c_str(), roundNo, diffName[difficulty]);
             attroff(COLOR_PAIR(C_WHITE) | A_BOLD);
+            attron(COLOR_PAIR(C_YELLOW) | A_BOLD);
+            mvprintw(13, 20, "SKOR: %d  (tersimpan di %s)", score, SCORE_FILE);
+            attroff(COLOR_PAIR(C_YELLOW) | A_BOLD);
         } else {
             attron(COLOR_PAIR(C_RED) | ((animFrame / 3) % 2 ? A_BOLD : A_DIM));
             mvprintw(10, 28, "===== D E F E A T ! =====");
@@ -700,6 +769,9 @@ void resultScreen(bool win) {
             attron(COLOR_PAIR(C_PURPLE));
             mvprintw(12, 24, "Seluruh party telah gugur...");
             attroff(COLOR_PAIR(C_PURPLE));
+            attron(COLOR_PAIR(C_YELLOW) | A_BOLD);
+            mvprintw(13, 24, "SKOR: %d  (tersimpan di %s)", score, SCORE_FILE);
+            attroff(COLOR_PAIR(C_YELLOW) | A_BOLD);
         }
         if ((animFrame / 5) % 2 == 0) {
             attron(COLOR_PAIR(C_CYAN) | A_BOLD);
@@ -833,11 +905,12 @@ void difficultyMenu() {
 }
 
 int mainMenu() {
-    const int N = 4;
+    const int N = 5;
     int sel = 0;
     timeout(80);
     while (true) {
-        string items[N] = {"Mulai Game", string("Kesulitan: ") + diffName[difficulty], "Cara Bermain", "Keluar"};
+        string items[N] = {"Mulai Game", string("Kesulitan: ") + diffName[difficulty],
+                           "Cara Bermain", "Papan Skor", "Keluar"};
         int h, w;
         getmaxyx(stdscr, h, w);
         erase();
@@ -847,7 +920,7 @@ int mainMenu() {
         for (int i = 0; i < N; i++) drawMenuItem(9 + i * 2, w / 2 - 14, i, items[i], i == sel);
 
         attron(COLOR_PAIR(C_BLUE) | A_BOLD);
-        mvprintw(19, 22, "Panah atas/bawah + Enter, atau tekan 1-4");
+        mvprintw(19, 22, "Panah atas/bawah + Enter, atau tekan 1-5");
         attroff(COLOR_PAIR(C_BLUE) | A_BOLD);
         drawTrain();
         refresh();
@@ -858,7 +931,7 @@ int mainMenu() {
         if (c == KEY_UP) sel = (sel + N - 1) % N;
         else if (c == KEY_DOWN) sel = (sel + 1) % N;
         else if (c == '\n' || c == KEY_ENTER) return sel;
-        else if (c >= '1' && c <= '4') return c - '1';
+        else if (c >= '1' && c <= '5') return c - '1';
     }
 }
 
@@ -887,6 +960,9 @@ int main() {
         } else if (m == 2) {
             timeout(-1);
             howToPlay();
+        } else if (m == 3) {
+            timeout(-1);
+            scoreScreen();
         } else {
             running = false;
         }
